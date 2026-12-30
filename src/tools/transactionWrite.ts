@@ -133,11 +133,17 @@ export function register(server: McpServer): void {
         "取引 1 件を、渡した内容で丸ごと置き換える。一部の項目だけを変える操作ではない。" +
         "手順: (1) get_transaction_detail で現在の内容を取得する。(2) 変えたい項目だけ書き換える。(3) 変えない項目も含めて全体を渡す。" +
         "注意: items と taxes に含めなかった既存の明細は削除される。既存の明細を残す場合は、詳細の items[].id を id に入れて渡す。" +
-        "合計金額は渡せない。サーバーが items の合計から再計算する（taxInclusionType が Exclusive か Unknown の場合は税額も足す）。" +
+        "支出の合計金額は、サーバーが items の合計から再計算する（taxInclusionType が Exclusive か Unknown の場合は税額も足す）。" +
+        "収入の合計金額は再計算されない。変えるときだけ amountTotal を渡す。" +
         "取引の種別（支出／収入）は変更できない。" +
         "詳細の userTransactionCategory.id は userTransactionCategoryId に、items[].userItemCategory は userItemCategoryId に入れ直す。",
       inputSchema: {
         id: uuid.describe("更新する取引の ID"),
+        amountTotal: z
+          .number()
+          .positive()
+          .optional()
+          .describe("収入の合計金額。省略すると今の金額のまま。支出では使われない"),
         ...commonFields,
         items: z
           .array(

@@ -129,7 +129,7 @@ Claude Desktop の `claude_desktop_config.json` または Claude Code の `.mcp.
 |---|---|---|
 | `create_transaction` | 取引を登録（支出は品目が1件以上必要） | `POST /Transaction` |
 | `create_transactions_batch` | 取引をまとめて登録（最大100件）。同じ日・同じ金額の取引がある行は登録せず、重複候補として返す | `POST /Transaction/batch` |
-| `update_transaction` | 取引を全体置き換えで更新。合計はサーバーが品目から再計算 | `PUT /Transaction/{id}` |
+| `update_transaction` | 取引を全体置き換えで更新。支出の合計はサーバーが品目から再計算 | `PUT /Transaction/{id}` |
 | `delete_transaction` | 取引を削除 | `DELETE /Transaction/{id}` |
 | `create_category` | カテゴリを作成（`kind`: transaction / item / income-item） | `POST /api/categories/{kind}` |
 | `update_category` | カテゴリの名前・色・表示順を更新 | `PUT /api/categories/{kind}/{id}` |
