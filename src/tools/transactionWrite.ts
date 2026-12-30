@@ -55,7 +55,10 @@ const commonFields = {
   taxInclusionType: z
     .enum(["Unknown", "Exclusive", "Inclusive", "NoTax"])
     .optional()
-    .describe("税の扱い。Inclusive（内税）、Exclusive（外税）、NoTax（非課税）、Unknown（不明）"),
+    .describe(
+      "税の扱い。Inclusive（内税）、Exclusive（外税）、NoTax（非課税）、Unknown（不明）。" +
+        "支出では、Exclusive か Unknown だと品目の合計に taxes の税額が足される。品目が税込価格なら Inclusive にする"
+    ),
   shopDetails,
 };
 
