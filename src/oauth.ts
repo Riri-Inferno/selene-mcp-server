@@ -2,7 +2,7 @@ import { getBaseUrl } from "./seleneClient.js";
 
 /**
  * OAuth のリソースサーバーとしての設定（HTTP モードのみ）。
- * MCP_RESOURCE_URL と MCP_AUTHORIZATION_SERVER の両方があるときだけ有効になる。
+ * MCP_RESOURCE_URL と MCP_AUTHORIZATION_SERVER の両方が必須。なければ起動しない。
  * 設計: SELENE 本体の Document/Architecture/mcp-oauth-design.md
  */
 export interface OAuthConfig {
@@ -17,11 +17,11 @@ export interface OAuthConfig {
 
 export const PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 
-export function loadOAuthConfig(): OAuthConfig | undefined {
+export function loadOAuthConfig(): OAuthConfig {
   const resource = process.env.MCP_RESOURCE_URL?.trim();
   const authorizationServer = process.env.MCP_AUTHORIZATION_SERVER?.trim();
   if (!resource || !authorizationServer) {
-    return undefined;
+    throw new Error("MCP_TRANSPORT=http では、MCP_RESOURCE_URL と MCP_AUTHORIZATION_SERVER の両方を指定してください");
   }
 
   // パス付きの resource（例: https://mcp.example.com/mcp）なら、メタデータもパス付きの場所を案内する（RFC 9728）
@@ -47,10 +47,7 @@ export function protectedResourceMetadata(config: OAuthConfig) {
 }
 
 /** 401 で返す WWW-Authenticate。クライアントはここから OAuth の接続を始める */
-export function wwwAuthenticate(config: OAuthConfig | undefined, error?: "invalid_token"): string {
-  if (!config) {
-    return 'Bearer realm="selene-mcp"';
-  }
+export function wwwAuthenticate(config: OAuthConfig, error?: "invalid_token"): string {
   const params = [
     ...(error ? [`error="${error}"`] : []),
     `resource_metadata="${config.resourceMetadataUrl}"`,

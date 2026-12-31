@@ -10,7 +10,7 @@ const ENV_API_KEY = process.env.SELENE_API_KEY
 
 /**
  * backend を呼ぶときの認証情報。
- * - api-key: API キー（slk_...）。クライアントから受け取ったものをそのまま使う
+ * - api-key: stdio モードで使う API キー（環境変数 SELENE_API_KEY）
  * - oauth: OAuth の連携。クライアントから受け取ったアクセストークンを backend で交換した、backend 宛ての短命なトークン
  */
 export type Credential = { kind: "api-key" | "oauth"; token: string };

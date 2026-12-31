@@ -2,10 +2,9 @@
 
 selene-mcp-server を自宅の k3s（raspi5）に Pod として常駐させ、Streamable HTTP で公開する構成。スマホやデスクトップの Claude アプリから、ローカルに何も入れずに SELENE の取引を読み書きできるようにする（Riri-Inferno/ServerlessKakeibo#100）。
 
-接続の方法は 2 つ。
+接続の方法は OAuth だけ。ユーザーは SELENE の既存のログイン（Google / GitHub）で承認するだけでよく、API キーを手で発行して貼る必要がない。
 
-- **API キーで接続**：SELENE の画面で発行した API キーを、`Authorization` ヘッダーで渡す。Claude Code など、ヘッダーを設定できるクライアント向け
-- **OAuth で接続**：ユーザーは SELENE の既存のログイン（Google / GitHub）で承認するだけでよく、API キーを手で発行して貼る必要がない。Claude アプリのカスタムコネクタ向け
+v0.8.0 までは、API キー（`Authorization: Bearer slk_...`）でも接続できた。受け取ったキーをそのまま backend に転送する作りで、MCP の仕様（受け取ったトークンの転送は MUST NOT）に合わないため、v0.9.0 でやめた。API キーは stdio モードでだけ使う。
 
 特定のモデルやクライアントに縛られないように、MCP の標準（Streamable HTTP と MCP Authorization）に沿って作る。
 
@@ -32,10 +31,10 @@ flowchart LR
   end
 
   CA -- "HTTPS + OAuth トークン" --> DNS
-  CC -- "HTTPS + Bearer slk_..." --> DNS
+  CC -- "HTTPS + OAuth トークン" --> DNS
   DNS --> Tunnel --> CFD
   CFD -- "Host: mcp-kakeibo.riri-inferno.com" --> MCP
-  MCP -- "クラスタ内の通信<br/>Bearer slk_... をそのまま転送" --> BE
+  MCP -- "クラスタ内の通信<br/>交換したトークン" --> BE
   BE --> DB
   CS -. "子プロセス起動<br/>SELENE_API_KEY" .-> LocalMCP["selene-mcp-server<br/>（ローカル / stdio）"]
   LocalMCP -. "HTTPS" .-> BE
@@ -43,43 +42,13 @@ flowchart LR
 
 ポイント:
 
-- **MCP サーバーは秘密情報を持たない**。受け取った API キーを backend に転送するだけで、認証と認可（`read` / `read write` スコープ）は SELENE 本体が判断する
+- **MCP サーバーは秘密情報を持たない**。受け取ったトークンを backend で交換して使うだけで、認証と認可（`read` / `read write` スコープ）は SELENE 本体が判断する
 - **ステートレス**。セッションを持たず、`POST /mcp` のたびに McpServer を作って捨てる。Pod を再起動しても、台数を増やしても、クライアント側には影響がない
 - **stdio も残す**。`MCP_TRANSPORT` の既定は stdio なので、ローカルで子プロセスとして起動する従来の使い方はそのまま動く
 
-## API キーで接続する
-
-```mermaid
-sequenceDiagram
-  autonumber
-  actor U as ユーザー
-  participant C as MCP クライアント<br/>（Claude Code など）
-  participant CF as Cloudflare<br/>（Tunnel / cloudflared）
-  participant M as kakeibo-mcp
-  participant B as kakeibo-backend
-
-  U->>B: SELENE の画面で API キーを発行（read / read write）
-  U->>C: claude mcp add --transport http ... --header "Authorization: Bearer slk_..."
-
-  C->>CF: POST /mcp（tools/call）<br/>Authorization: Bearer slk_...
-  CF->>M: 転送（Host ヘッダーはそのまま）
-  M->>M: Host ヘッダーを検証（違えば 403）
-  M->>M: Bearer slk_... を取り出す（なければ 401）
-  M->>M: McpServer と Transport を作る<br/>API キーを AsyncLocalStorage に入れる
-  M->>B: GET / POST / PUT / DELETE<br/>Authorization: Bearer slk_...
-  alt キーが有効で、スコープが足りる
-    B-->>M: 200 / 201
-    M-->>C: Tool の結果
-  else 無効なキー、またはスコープが足りない
-    B-->>M: 401 / 403（理由を本文に書く）
-    M-->>C: エラーと対処のヒント
-  end
-  M->>M: 応答後に McpServer と Transport を破棄
-```
-
 ## OAuth で接続する
 
-Claude アプリのカスタムコネクタから、ユーザーごとに自分の SELENE アカウントで接続できるようにする。SELENE の backend を OAuth の認可サーバーにし、MCP サーバーはリソースサーバーになる。
+Claude アプリのカスタムコネクタや Claude Code から、ユーザーごとに自分の SELENE アカウントで接続できるようにする。SELENE の backend を OAuth の認可サーバーにし、MCP サーバーはリソースサーバーになる。
 
 システム全体の設計（全体の流れ、方式を選んだ理由、満たす仕様）は SELENE 本体にまとめている。
 
@@ -88,7 +57,7 @@ Claude アプリのカスタムコネクタから、ユーザーごとに自分�
 
 ここでは、MCP サーバーが受け持つことだけを書く（ServerlessKakeibo#109）。
 
-`MCP_RESOURCE_URL` と `MCP_AUTHORIZATION_SERVER` を設定したときだけ有効になる（`src/oauth.ts`）。設定しなければ、API キーでの接続だけを受け付ける（今までどおり）。
+`MCP_RESOURCE_URL` と `MCP_AUTHORIZATION_SERVER` が必須（`src/oauth.ts`）。設定しなければ、HTTP モードでは起動しない。
 
 ### MCP サーバーの役割
 
@@ -97,9 +66,8 @@ Claude アプリのカスタムコネクタから、ユーザーごとに自分�
   - `authorization_servers`：backend の issuer（`https://api-kakeibo.riri-inferno.com/`）。Claude は先頭の 1 件だけを使う
   - `scopes_supported`：`read`、`write`
 - **トークンがないときは 401 を返す**：`WWW-Authenticate: Bearer resource_metadata="..."` を付ける（`scope` も付ける）。Claude はこれを見て OAuth の接続を始める
-- **トークンの種類で振り分ける**
-  - `slk_` で始まる：API キー。今までどおり backend にそのまま転送する
-  - それ以外：OAuth のアクセストークン。backend でトークン交換（RFC 8693）をして、backend 宛ての短命なトークンで API を呼ぶ（交換は ServerlessKakeibo#108）。受け取ったトークンをそのまま転送することは、MCP の仕様で禁止されている（MUST NOT）
+- **受け取ったトークンを交換する**
+  - backend でトークン交換（RFC 8693）をして、backend 宛ての短命なトークンで API を呼ぶ（交換は ServerlessKakeibo#108）。受け取ったトークンをそのまま転送することは、MCP の仕様で禁止されている（MUST NOT）
   - 交換に失敗したら 401、スコープが足りなければ 403 と `error="insufficient_scope"`
 - **状態も秘密情報も持たない**：トークンの検証は交換のときに backend が行う。MCP サーバーはトークンの中身を読まず、鍵も持たない
 
@@ -113,18 +81,14 @@ sequenceDiagram
   C->>M: POST /mcp（Authorization: Bearer ...）
   alt トークンなし
     M-->>C: 401<br/>WWW-Authenticate: Bearer resource_metadata="..."
-  else slk_ で始まる（API キー）
-    M->>B: API を呼ぶ（Bearer slk_... をそのまま）
-    B-->>M: 結果
-    M-->>C: Tool の結果
-  else それ以外（OAuth のアクセストークン）
+  else トークンあり
     M->>B: トークン交換（RFC 8693）
     alt 交換できた
       B-->>M: backend 宛ての短命なトークン
       M->>B: API を呼ぶ（交換したトークン）
       B-->>M: 結果
       M-->>C: Tool の結果
-    else 失効・期限切れ・宛先違い
+    else 失効・期限切れ・宛先違い・API キー
       B-->>M: エラー
       M-->>C: 401（Claude がリフレッシュして再試行する）
     end

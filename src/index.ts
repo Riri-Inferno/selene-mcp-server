@@ -6,7 +6,7 @@ import { createServer, version } from "./server.js";
 /**
  * MCP_TRANSPORT で起動方式を切り替える。
  * - stdio（既定）: クライアントが子プロセスとして起動する。API キーは環境変数 SELENE_API_KEY
- * - http: Streamable HTTP で待ち受ける（k3s の Pod など）。API キーはリクエストの Authorization ヘッダー
+ * - http: Streamable HTTP で待ち受ける（k3s の Pod など）。認証は OAuth だけ
  */
 async function main() {
   const mode = (process.env.MCP_TRANSPORT ?? "stdio").toLowerCase();

@@ -4,7 +4,6 @@ import { hostHeaderValidation } from "@modelcontextprotocol/sdk/server/middlewar
 import {
   exchangeToken,
   loadOAuthConfig,
-  type OAuthConfig,
   PROTECTED_RESOURCE_METADATA_PATH,
   protectedResourceMetadata,
   wwwAuthenticate,
@@ -12,16 +11,13 @@ import {
 import { type Credential, getBaseUrl, runWithCredential } from "./seleneClient.js";
 import { createServer, version } from "./server.js";
 
-const API_KEY_PREFIX = "slk_";
-
 /**
  * Streamable HTTP で MCP を待ち受ける（ステートレス）。
  *
  * - セッションは持たない。POST /mcp のたびに McpServer と Transport を作り、応答したら捨てる
  *   （Pod を再起動しても、複数台に増やしても、クライアント側で何も起きない）
- * - 認証は SELENE 本体に任せる（この Pod は秘密情報を持たない）
- *   - API キー（slk_...）は、そのまま backend に転送する
- *   - OAuth のアクセストークンは、backend で交換してから使う（MCP_RESOURCE_URL と MCP_AUTHORIZATION_SERVER を設定したとき）
+ * - 受け付けるのは OAuth のアクセストークンだけ。backend で交換してから使う（この Pod は秘密情報を持たない）。
+ *   受け取ったトークンをそのまま backend に渡すことは MCP の仕様で禁止されているので、API キー（slk_...）は受け付けない
  */
 export function startHttpServer(): void {
   const port = Number(process.env.PORT ?? 3000);
@@ -40,11 +36,9 @@ export function startHttpServer(): void {
 
   // OAuth の Protected Resource Metadata（RFC 9728）。クライアントはここから認可サーバーを知る。
   // 公開情報なので Host の検証はしない。パス付き（/mcp）とルートの両方で返す
-  if (oauth) {
-    app.get([PROTECTED_RESOURCE_METADATA_PATH, `${PROTECTED_RESOURCE_METADATA_PATH}/*path`], (_req, res) => {
-      res.json(protectedResourceMetadata(oauth));
-    });
-  }
+  app.get([PROTECTED_RESOURCE_METADATA_PATH, `${PROTECTED_RESOURCE_METADATA_PATH}/*path`], (_req, res) => {
+    res.json(protectedResourceMetadata(oauth));
+  });
 
   const mcp = express.Router();
   // DNS rebinding 対策: 公開しているホスト名以外の Host ヘッダーを拒否する
@@ -56,18 +50,13 @@ export function startHttpServer(): void {
   mcp.use(express.json({ limit: "1mb" }));
 
   mcp.post("/", async (req: Request, res: Response) => {
-    const credential = await resolveCredential(req, oauth);
+    const credential = await resolveCredential(req);
     if (!credential) {
       res
         .status(401)
         .set("WWW-Authenticate", wwwAuthenticate(oauth, extractBearer(req) ? "invalid_token" : undefined))
         .json(
-          jsonRpcError(
-            -32001,
-            oauth
-              ? "SELENE への接続が必要です（OAuth で接続するか、Authorization: Bearer slk_... で API キーを指定してください）"
-              : "Authorization: Bearer slk_... ヘッダーで SELENE の API キーを指定してください"
-          )
+          jsonRpcError(-32001, "SELENE への接続が必要です。OAuth で接続してください（API キーは使えません）")
         );
       return;
     }
@@ -103,7 +92,7 @@ export function startHttpServer(): void {
 
   app.listen(port, "0.0.0.0", () => {
     console.error(
-      `[selene-mcp] v${version} ready on http://0.0.0.0:${port}/mcp (base=${getBaseUrl()}, allowedHosts=${allowedHosts?.join(",") ?? "*"}, oauth=${oauth ? oauth.resource : "off"})`
+      `[selene-mcp] v${version} ready on http://0.0.0.0:${port}/mcp (base=${getBaseUrl()}, allowedHosts=${allowedHosts?.join(",") ?? "*"}, oauth=${oauth.resource})`
     );
   });
 }
@@ -114,20 +103,12 @@ function extractBearer(req: Request): string | undefined {
 }
 
 /**
- * リクエストのトークンから、backend を呼ぶための認証情報を決める。
- * - slk_ で始まる：API キーとしてそのまま使う
- * - それ以外：OAuth が有効なら、backend で交換する
- * 使えなければ undefined（401 を返す）
+ * リクエストのアクセストークンを backend で交換し、backend を呼ぶための認証情報にする。
+ * トークンがない、または交換できなければ undefined（401 を返す）
  */
-async function resolveCredential(req: Request, oauth: OAuthConfig | undefined): Promise<Credential | undefined> {
+async function resolveCredential(req: Request): Promise<Credential | undefined> {
   const token = extractBearer(req);
   if (!token) {
-    return undefined;
-  }
-  if (token.startsWith(API_KEY_PREFIX)) {
-    return { kind: "api-key", token };
-  }
-  if (!oauth) {
     return undefined;
   }
   const exchanged = await exchangeToken(token);
